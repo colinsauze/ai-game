@@ -30,7 +30,7 @@ spec:
     spec:
       containers:
       - name: ai-game
-        image: docker.io/mojmas/plankton-ai:v1.2
+        image: docker.io/mojmas/plankton-ai:v1.3
         ports:
         - containerPort: 5000
         #command: [ "/usr/local/bin/node"]

@@ -1,3 +1,51 @@
+# defines the content security policy as a traefik middleware
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: security-headers
+  namespace: ai-game
+spec:
+  headers:
+    stsSeconds: 63072000
+    stsIncludeSubdomains: true
+    contentTypeNosniff: true
+    customFrameOptionsValue: SAMEORIGIN
+    referrerPolicy: no-referrer
+    permissionsPolicy: fullscreen=(self), accelerometer=(), autoplay=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()
+    frameDeny: true
+    customResponseHeaders:
+      Server: ""
+      X-Powered-By: ""
+      Cross-Origin-Opener-Policy: same-origin
+      Cross-Origin-Resource-Policy: same-site
+      Access-Control-Allow-Origin: https://plankton-ai.noc.ac.uk
+    contentSecurityPolicy: >-
+      default-src 'self';
+      base-uri 'self';
+      object-src 'none';
+      frame-ancestors 'self';
+      form-action 'self';
+      img-src 'self' data: https://plankton-ai.noc.ac.uk;
+      media-src 'self';
+      font-src 'self' data: https://plankton-ai.noc.ac.uk https://fonts.gstatic.com;
+      style-src 'self' 'unsafe-inline' https://plankton-ai.noc.ac.uk https://fonts.googleapis.com;
+      script-src 'self' https://plankton-ai.noc.ac.uk;
+      frame-src 'self' https://plankton-ai.noc.ac.uk;
+      connect-src 'self' https://plankton-ai.noc.ac.uk;
+      worker-src 'self' blob:;
+      upgrade-insecure-requests
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-to-https
+  namespace: traefik
+spec:
+  redirectRegex:
+    regex: "^http://(.*)"
+    replacement: "https://$1"
+    permanent: true
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -43,7 +91,7 @@ spec:
         persistentVolumeClaim:
           claimName: ai-game-data-volume
 ---
-#this defines a service, which encapsulates a deployment
+# this defines a service, which encapsulates a deployment
 apiVersion: v1
 kind: Service
 metadata:
@@ -72,33 +120,22 @@ spec:
         ingress:
           class: nginx
 ---
-#this defines an ingress which links a path on the ingress controller to a service
-#this lets us connect to our app from the internet
+# this defines an ingress which links a path on the ingress controller to a service
+# this lets us connect to our app from the internet
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: ai-game-ingress
   namespace: ai-game
   annotations:
-    #note we must have a cluster issuer of this name already running, use kubectl get clusterissuers to see a list of them
+    # note we must have a cluster issuer of this name already running, use kubectl get clusterissuers to see a list of them
     cert-manager.io/cluster-issuer: letsencrypt-issuer
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    #this stops error 413 Request Entity Too Large errors
-    nginx.ingress.kubernetes.io/proxy-body-size: "0"
-    nginx.ingress.kubernetes.io/use-regex: "true"
-    #nginx.ingress.kubernetes.io/rewrite-target: /$2
-
-    nginx.ingress.kubernetes.io/configuration-snippet: |
-      more_set_headers "X-Content-Type-Options: nosniff";
-      more_set_headers "Content-Security-Policy: default-src 'self'; script-src 'self' https://plankton-ai.noc.ac.uk; style-src 'self' 'unsafe-inline' https://plankton-ai.noc.ac.uk https://fonts.googleapis.com; img-src 'self' data: https://plankton-ai.noc.ac.uk; font-src 'self' data: https://plankton-ai.noc.ac.uk https://fonts.gstatic.com; frame-src 'self' https://plankton-ai.noc.ac.uk; connect-src 'self' https://plankton-ai.noc.ac.uk; media-src 'self'; object-src 'none'; base-uri 'self'"
-      more_set_headers "Strict-Transport-Security: max-age=31536000; includeSubDomains";
-      more_set_headers "Referrer-Policy: no-referrer-when-downgrade";
-      more_set_headers "X-Frame-Options: DENY";
-      more_set_headers "Permissions-Policy: fullscreen=(self)";
-
-
+    # makes this ignore http requests and lets them go to the other ignress
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    # bring in the web security headers from the traefik middleware
+    traefik.ingress.kubernetes.io/router.middlewares: ai-game-security-headers@kubernetescrd
 spec:
-  ingressClassName: nginx
+  ingressClassName: traefik
   tls:
   - hosts:
     - plankton-ai.noc.ac.uk
@@ -114,3 +151,26 @@ spec:
             name: ai-game-service
             port:
               number: 5000
+---
+# an ingress just for http that will get redirected to the other https ingress
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ai-game-ingress-http
+  namespace: ai-game
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+    traefik.ingress.kubernetes.io/router.middlewares: traefik-redirect-to-https@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: plankton-ai.noc.ac.uk
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ai-game-service
+                port:
+                  number: 5000
